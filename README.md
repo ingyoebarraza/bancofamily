@@ -1,11 +1,13 @@
-<div align="center">
+# BancoFamily · Panel de control familiar
+Todo en una sola carpeta. Sube el CONTENIDO a la raíz del repositorio (incluido `.nojekyll`).
 
-<img width="1200" height="475" alt="GHBanner" src="https://github.com/user-attachments/assets/0aa67016-6eaf-458a-adb2-6e31a0763ed6" />
+## Acceso: solo huella
+La web no usa contraseña ni Google. La primera vez, "Activar con huella" crea una sesión privada de Supabase ligada a ESE teléfono y registra tu huella; luego cada apertura pide la huella.
 
-  <h1>Built with AI Studio</h2>
+## Supabase
+1. SQL Editor: pega y ejecuta `schema.sql`.
+2. Authentication → Sign In / Providers: **activa "Allow anonymous sign-ins"**; desactiva Email y Google.
+3. Sube los archivos a GitHub y abre la web desde el teléfono.
 
-  <p>The fastest path from prompt to production with Gemini.</p>
-
-  <a href="https://aistudio.google.com/apps">Start building</a>
-
-</div>
+## IMPORTANTE
+Tus datos quedan ligados a la sesión de este teléfono. Si borras los datos del navegador, desinstalas la app o cambias de teléfono, NO podrás recuperarlos desde otro lado. Usa **Respaldo** (descarga un .json) con frecuencia y **Restaurar** para volver a cargarlo. Guarda el archivo en un lugar seguro: contiene tus finanzas.

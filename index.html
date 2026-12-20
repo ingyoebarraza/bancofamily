@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' https://apis.google.com; style-src 'self'; img-src 'self' data: https://*.googleusercontent.com; connect-src 'self' https://*.googleapis.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://*.firebaseapp.com; frame-src 'self' https://*.firebaseapp.com https://accounts.google.com; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<meta name="robots" content="noindex,nofollow">
+<meta name="theme-color" content="#060b1f">
+<meta name="description" content="Panel de control financiero de la Familia Barraza Duran">
+<meta property="og:title" content="BancoFamily · Panel">
+<meta property="og:description" content="Panel de control financiero de la Familia Barraza Duran">
+<title>BancoFamily · Panel</title>
+<link rel="icon" href="favicon.ico" sizes="any">
+<link rel="icon" type="image/png" sizes="32x32" href="favicon-32.png">
+<link rel="icon" type="image/png" sizes="16x16" href="favicon-16.png">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="BancoFamily">
+<link rel="stylesheet" href="style.css?v=12">
+</head>
+<body>
+<main id="auth" class="auth">
+  <img class="logo" src="logo.png" alt="BancoFamily, Familia Barraza Duran">
+  <section id="loginForm" class="glass">
+    <h1>Bienvenido</h1>
+    <p>Entra solo con tu huella, sin registrarte. Tus datos se guardan seguros en la nube.</p>
+    <button id="startBtn" class="btn primary big" type="button"><i data-lucide="fingerprint"></i> Entrar con huella</button>
+    <button id="googleBtn" class="btn gbtn" type="button"><svg viewBox="0 0 48 48" aria-hidden="true"><path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"/><path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"/><path fill="#FBBC05" d="M10.53 28.59a14.5 14.5 0 0 1 0-9.18l-7.98-6.19a24.0 24.0 0 0 0 0 21.56l7.98-6.19z"/><path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"/></svg> Continuar con Google</button>
+  </section>
+  <section id="bioSetup" class="glass" hidden>
+    <h1>Activa tu huella</h1>
+    <p>Tu teléfono te pedirá permiso para usar tu huella (o el desbloqueo de pantalla). Así podrás abrir tu panel en la nube más rápido.</p>
+    <button id="bioOn" class="btn primary big" type="button"><i data-lucide="fingerprint"></i> Activar huella</button>
+    <button id="bioSkip" class="btn ghost" type="button">Ahora no</button>
+  </section>
+  <section id="unlock" class="glass" hidden>
+    <h1>Panel bloqueado</h1>
+    <p>Verifica tu huella para abrir tus datos en la nube.</p>
+    <button id="bioBtn" class="btn primary big" type="button"><i data-lucide="fingerprint"></i> Desbloquear con huella</button>
+    <button id="switchAccountBtn" class="btn ghost" type="button"><i data-lucide="refresh-cw"></i> Usar otra huella o cuenta</button>
+  </section>
+  <p id="authMsg" class="msg" role="alert"></p>
+</main>
+
+<div id="app" hidden>
+  <header class="top">
+    <img src="logo.png" alt="BancoFamily">
+    <div class="actions">
+      <button id="linkBioBtn" class="btn ghost" type="button" hidden><i data-lucide="fingerprint"></i> Huella</button>
+      <button id="expBtn" class="btn ghost" type="button"><i data-lucide="download"></i> Respaldo</button>
+      <label class="btn ghost" for="impFile"><i data-lucide="upload"></i> Restaurar</label><input id="impFile" type="file" accept="application/json,.json" hidden>
+      <button id="lockBtn" class="btn ghost" type="button"><i data-lucide="lock"></i> Bloquear</button>
+    </div>
+  </header>
+  <p id="appMsg" class="msg" role="status"></p>
+  <section id="summary" class="grid"></section>
+  <section class="rates glass">
+    <span>Tasas para el resumen (en CLP, editables):</span>
+    <label>1 COP = <input id="rCOP" type="number" step="0.001" min="0"></label>
+    <label>1 USD = <input id="rUSD" type="number" step="1" min="0"></label>
+  </section>
+  <nav id="tabs" class="tabs" role="tablist"></nav>
+  <section class="panel">
+    <div class="panel-head"><h2 id="tabTitle"></h2><button id="addBtn" class="btn primary" type="button"><i data-lucide="plus"></i> Agregar</button></div>
+    <div id="list" class="list"></div>
+  </section>
+  <footer class="foot"><img src="logo.png" alt="BancoFamily, Familia Barraza Duran"><span class="ver">v12</span></footer>
+</div>
+
+<dialog id="dlg">
+  <form id="form" method="dialog">
+    <div class="dhead"><img class="mark" src="favicon.png" alt=""><h3 id="dlgTitle">Nuevo</h3></div>
+    <div id="chips" class="chips"></div>
+    <label>Nombre<input id="fName" maxlength="80" required></label>
+    <div class="row">
+      <label id="lAmount">Monto<input id="fAmount" type="number" step="0.01" required></label>
+      <label id="lMonthly">Cuota mensual<input id="fMonthly" type="number" step="0.01" min="0"></label>
+      <label>Moneda<select id="fCur"><option>CLP</option><option>COP</option><option>USD</option></select></label>
+    </div>
+    <label>Nota<input id="fNote" maxlength="200"></label>
+    <fieldset><legend>Icono</legend><div id="icons" class="icons"></div></fieldset>
+    <div class="row end">
+      <button class="btn ghost" type="button" id="cancel">Cancelar</button>
+      <button class="btn primary" type="submit">Guardar</button>
+    </div>
+    <p id="fMsg" class="msg" role="alert"></p>
+  </form>
+</dialog>
+
+<dialog id="confirmDlg">
+  <div class="dhead"><img class="mark" src="favicon.png" alt=""><h3 id="confirmTitle">Confirmar</h3></div>
+  <p id="confirmText"></p>
+  <div class="row end">
+    <button class="btn ghost" type="button" id="confirmNo">Cancelar</button>
+    <button class="btn primary" type="button" id="confirmYes">Aceptar</button>
+  </div>
+</dialog>
+
+<script src="lucide.min.js?v=12"></script>
+<script type="module" src="firebase-client.js?v=12"></script>
+<script src="app.js?v=12"></script>
+</body>
+</html>

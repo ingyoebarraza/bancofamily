@@ -706,6 +706,13 @@ app.use(
       if (filePath.endsWith('.webmanifest')) {
         res.setHeader('Content-Type', 'application/manifest+json; charset=utf-8');
       }
+      if (
+        filePath.endsWith('.html') ||
+        filePath.endsWith('.js') ||
+        filePath.endsWith('.css')
+      ) {
+        res.setHeader('Cache-Control', 'no-cache');
+      }
     },
   })
 );

@@ -12,13 +12,21 @@ const KINDS = {
   cuenta:{t:'Cuentas',i:'wallet',tpl:[['Cuenta corriente','wallet'],['Cuenta de ahorro','piggy-bank'],['Efectivo','banknote']]}
 };
 
-let rows = [], tab = 'ingreso', editing = null, pick = 'wallet', hiddenAt = 0;
+const NAV = [
+  { k: 'resumen', t: 'Resumen', i: 'layout-dashboard' },
+  { k: 'ingreso', t: 'Ingresos', i: 'trending-up' },
+  { k: 'gasto', t: 'Gastos', i: 'receipt' },
+  { k: 'deuda', t: 'Deudas', i: 'credit-card' },
+  { k: 'ahorro', t: 'Ahorros', i: 'piggy-bank' },
+  { k: 'cuenta', t: 'Cuentas', i: 'wallet' },
+];
+let rows = [], tab = 'resumen', editing = null, pick = 'wallet', hiddenAt = 0;
 let sessionToken = null; // In-memory only for passkey sessions
 let currentUser = null;
 let rates = {COP:0.24, USD:950};
 try { Object.assign(rates, JSON.parse(localStorage.getItem('bf_rates') || '{}')); } catch {}
 
-const icon = n => `<i data-lucide="${ICONS.includes(n) ? n : 'wallet'}"></i>`;
+const icon = n => `<i data-lucide="${(ICONS.includes(n) || n === 'layout-dashboard') ? n : 'wallet'}"></i>`;
 const draw = () => { if (window.lucide) lucide.createIcons(); };
 const safeCur = c => CURRENCIES.includes(c) ? c : 'CLP';
 const money = (v, c) => new Intl.NumberFormat('es-CL',{style:'currency',currency:safeCur(c),maximumFractionDigits:c==='USD'?2:0}).format(Number(v) || 0);
@@ -59,10 +67,23 @@ $('#confirmNo').addEventListener('click', () => { $('#confirmDlg').close(); if (
 $('#confirmDlg').addEventListener('cancel', () => { if (confirmResolver) { confirmResolver(false); confirmResolver = null; } });
 
 /* ---------- API en la nube ---------- */
+let authLoadAttempted = false;
 async function waitAuth() {
   if (window.BF_AUTH) return window.BF_AUTH;
+  if (window.BF_AUTH_ERROR) return null;
+  if (!authLoadAttempted) {
+    authLoadAttempted = true;
+    await new Promise(resolve => {
+      const s = document.createElement('script');
+      s.src = 'firebase-client.js?v=15&r=' + Date.now();
+      s.onload = () => resolve();
+      s.onerror = () => resolve();
+      document.head.appendChild(s);
+    });
+    if (window.BF_AUTH) return window.BF_AUTH;
+  }
   return new Promise(resolve => {
-    window.addEventListener('bf-auth-ready', () => resolve(window.BF_AUTH), { once: true });
+    window.addEventListener('bf-auth-ready', () => resolve(window.BF_AUTH || null), { once: true });
     setTimeout(() => resolve(window.BF_AUTH || null), 4000);
   });
 }
@@ -297,11 +318,14 @@ $('#startBtn').addEventListener('click', async () => {
 
 $('#googleBtn').addEventListener('click', async () => {
   msg('');
-  const auth = await waitAuth();
-  if (!auth) return msg('Servicio de acceso aún cargando. Intenta en un segundo.');
   const btn = $('#googleBtn');
   btn.disabled = true;
   try {
+    const auth = await waitAuth();
+    if (!auth) {
+      msg(window.BF_AUTH_ERROR || 'No se pudo cargar el acceso con Google. Recarga la página e intenta de nuevo.');
+      return;
+    }
     sessionToken = null;
     const fbUser = await auth.signInWithGoogle();
     currentUser = { ...fbUser, provider: 'firebase' };
@@ -311,8 +335,16 @@ $('#googleBtn').addEventListener('click', async () => {
       await enter();
     }
   } catch (err) {
-    if (err?.code !== 'auth/popup-closed-by-user') {
-      msg('No se pudo iniciar sesión con Google. Intenta de nuevo.');
+    const code = err?.code || '';
+    if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') return;
+    if (code === 'auth/popup-blocked') {
+      msg('El navegador bloqueó la ventana de Google. Permite ventanas emergentes o abre la app en una pestaña nueva.');
+    } else if (code === 'auth/unauthorized-domain') {
+      msg('Este dominio no está autorizado para iniciar sesión con Google.');
+    } else if (code === 'auth/network-request-failed') {
+      msg('Error de red al conectar con Google. Revisa tu conexión e intenta de nuevo.');
+    } else {
+      msg('No se pudo iniciar sesión con Google' + (code ? ' (' + code + ').' : '. Intenta de nuevo.'));
     }
   } finally {
     btn.disabled = false;
@@ -392,26 +424,50 @@ function render() {
   const inc = sum('ingreso', r => r.amount), exp = sum('gasto', r => r.amount), cuo = sum('deuda', r => r.monthly);
   const debt = sum('deuda', r => r.amount), sav = sum('ahorro', r => r.amount), acc = sum('cuenta', r => r.amount);
   const bal = inc - exp - cuo, net = sav + acc - debt;
-  const cards = [
-    ['Ingresos al mes',inc,''],
-    ['Gastos al mes',exp,'o'],
-    ['Cuotas de deudas al mes',cuo,'o'],
-    ['Balance mensual',bal,bal>=0?'pos':'neg'],
-    ['Deuda total',debt,'o'],
-    ['Ahorros e inversiones',sav,''],
-    ['Cuentas',acc,''],
-    ['Patrimonio neto',net,net>=0?'pos':'neg']
-  ];
-  $('#summary').innerHTML = cards.map(([l,v,c]) => `<div class="card ${c}"><small>${esc(l)}</small><b>${money(v,'CLP')}</b></div>`).join('');
-  $('#rCOP').value = rates.COP; $('#rUSD').value = rates.USD;
-  $('#tabs').innerHTML = Object.entries(KINDS).map(([k,v]) => `<button class="btn tab" role="tab" aria-selected="${k===tab}" data-tab="${k}">${icon(v.i)} ${esc(v.t)}</button>`).join('');
-  $('#tabTitle').textContent = KINDS[tab].t;
-  const list = rows.filter(r => r.kind === tab);
-  $('#list').innerHTML = list.length ? list.map(r => `<div class="item"><div class="ico">${icon(r.icon)}</div>
-    <div><div class="n">${esc(r.name)}</div><div class="s">${esc(r.note || '')}${tab==='deuda'&&r.monthly?` Cuota ${money(r.monthly,r.currency)}/mes`:''}</div></div>
-    <div class="v">${money(r.amount,r.currency)}</div>
-    <div class="b"><button class="btn ghost" data-edit="${esc(r.id)}" aria-label="Editar ${esc(r.name)}">${icon('pencil')}</button><button class="btn ghost" data-del="${esc(r.id)}" aria-label="Eliminar ${esc(r.name)}">${icon('trash-2')}</button></div></div>`).join('')
-    : '<p class="empty"><img class="mark big" src="favicon.png" alt=""><br>Aún no hay registros. Toca Agregar para crear el primero.</p>';
+  const activeNav = NAV.find(n => n.k === tab) || NAV[0];
+
+  $('#crumbCurrent').textContent = activeNav.t;
+  $('#userName').textContent = currentUser?.displayName || 'Mi Panel';
+  $('#userSub').textContent = currentUser?.email || 'Acceso con huella';
+
+  $('#tabs').innerHTML = NAV.map(v => `<button class="side-item" role="tab" aria-selected="${v.k===tab}" data-tab="${v.k}">${icon(v.i)}<span>${esc(v.t)}</span></button>`).join('');
+
+  const isSummary = tab === 'resumen';
+  $('#summaryView').hidden = !isSummary;
+  $('#listPanel').hidden = isSummary;
+
+  if (isSummary) {
+    const cards = [
+      ['Ingresos al mes',inc,''],
+      ['Gastos al mes',exp,'o'],
+      ['Cuotas de deudas al mes',cuo,'o'],
+      ['Balance mensual',bal,bal>=0?'pos':'neg'],
+      ['Deuda total',debt,'o'],
+      ['Ahorros e inversiones',sav,''],
+      ['Cuentas',acc,''],
+      ['Patrimonio neto',net,net>=0?'pos':'neg']
+    ];
+    $('#summary').innerHTML = cards.map(([l,v,c]) => `<div class="card ${c}"><small>${esc(l)}</small><b>${money(v,'CLP')}</b></div>`).join('');
+    $('#rCOP').value = rates.COP; $('#rUSD').value = rates.USD;
+    $('#quickLinks').innerHTML = Object.entries(KINDS).map(([k,v]) => {
+      const count = rows.filter(r => r.kind === k).length;
+      const total = sum(k, r => r.amount);
+      return `<button type="button" class="quick-card" data-tab="${k}">
+        <span class="quick-ico">${icon(v.i)}</span>
+        <span><strong>${esc(v.t)}</strong><small>${count} registro${count===1?'':'s'} · ${money(total,'CLP')}</small></span>
+      </button>`;
+    }).join('');
+  } else {
+    const list = rows.filter(r => r.kind === tab);
+    const total = sum(tab, r => r.amount);
+    $('#tabTitle').textContent = KINDS[tab].t;
+    $('#tabTotal').textContent = `${list.length} registro${list.length===1?'':'s'} · Total aprox. ${money(total,'CLP')}`;
+    $('#list').innerHTML = list.length ? list.map(r => `<div class="item"><div class="ico">${icon(r.icon)}</div>
+      <div><div class="n">${esc(r.name)}</div><div class="s">${esc(r.note || '')}${tab==='deuda'&&r.monthly?` Cuota ${money(r.monthly,r.currency)}/mes`:''}</div></div>
+      <div class="v">${money(r.amount,r.currency)}</div>
+      <div class="b"><button class="btn ghost" data-edit="${esc(r.id)}" aria-label="Editar ${esc(r.name)}">${icon('pencil')}</button><button class="btn ghost" data-del="${esc(r.id)}" aria-label="Eliminar ${esc(r.name)}">${icon('trash-2')}</button></div></div>`).join('')
+      : '<p class="empty"><img class="mark big" src="favicon.png" alt=""><br>Aún no hay registros. Toca Agregar para crear el primero.</p>';
+  }
   draw();
 }
 

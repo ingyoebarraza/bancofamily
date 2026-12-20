@@ -711,7 +711,7 @@ app.use(
         filePath.endsWith('.js') ||
         filePath.endsWith('.css')
       ) {
-        res.setHeader('Cache-Control', 'no-cache');
+        res.setHeader('Cache-Control', 'no-store');
       }
     },
   })

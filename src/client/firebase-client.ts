@@ -1,16 +1,10 @@
 import { initializeApp, getApps, getApp } from 'firebase/app';
 import {
-  browserLocalPersistence,
-  browserPopupRedirectResolver,
-  browserSessionPersistence,
   getAuth,
   GoogleAuthProvider,
-  inMemoryPersistence,
-  initializeAuth,
   onAuthStateChanged,
   signInWithPopup,
   signOut,
-  type Auth,
   type User,
 } from 'firebase/auth';
 import firebaseConfig from '../../firebase-applet-config.json' with { type: 'json' };
@@ -39,24 +33,9 @@ function serializeUser(user: User | null) {
   };
 }
 
-function initFirebaseAuth(): Auth {
-  const app = getApps().length ? getApp() : initializeApp(firebaseConfig);
-  try {
-    return initializeAuth(app, {
-      persistence: [
-        browserLocalPersistence,
-        browserSessionPersistence,
-        inMemoryPersistence,
-      ],
-      popupRedirectResolver: browserPopupRedirectResolver,
-    });
-  } catch {
-    return getAuth(app);
-  }
-}
-
 try {
-  const auth = initFirebaseAuth();
+  const app = getApps().length ? getApp() : initializeApp(firebaseConfig);
+  const auth = getAuth(app);
   const googleProvider = new GoogleAuthProvider();
   googleProvider.setCustomParameters({ prompt: 'select_account' });
 

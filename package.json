@@ -6,7 +6,7 @@
   "type": "module",
   "main": "server.ts",
   "scripts": {
-    "build:client": "esbuild src/client/firebase-client.ts --bundle --format=iife --platform=browser --target=es2020 --minify --outfile=firebase-client.js",
+    "build:client": "esbuild src/client/firebase-client.ts --bundle --format=iife --platform=browser --target=es2019 --minify --outfile=firebase-client.js",
     "dev": "npm run build:client && tsx server.ts",
     "start": "npm run build:client && tsx server.ts",
     "build": "npm run build:client && node --check firebase-client.js && node --check app.js && node --check diagnostico.js && node --check sw.js",

@@ -19,7 +19,7 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="BancoFamily">
-<link rel="stylesheet" href="style.css?v=15">
+<link rel="stylesheet" href="style.css?v=16">
 </head>
 <body>
 <main id="auth" class="auth">
@@ -52,7 +52,7 @@
     </div>
     <nav id="tabs" class="side-nav" role="tablist" aria-orientation="vertical"></nav>
     <div class="side-foot">
-      <span class="ver">v15</span>
+      <span class="ver">v16</span>
     </div>
   </aside>
 
@@ -64,6 +64,11 @@
         <span id="crumbCurrent" class="crumb-cur">Resumen</span>
       </div>
       <div class="top-actions">
+        <div id="curSwitch" class="cur-switch" role="group" aria-label="Moneda de visualización">
+          <button type="button" data-cur="CLP" aria-pressed="true">CLP</button>
+          <button type="button" data-cur="COP" aria-pressed="false">COP</button>
+          <button type="button" data-cur="USD" aria-pressed="false">USD</button>
+        </div>
         <button id="linkBioBtn" class="top-link" type="button" hidden><i data-lucide="fingerprint"></i><span>Huella</span></button>
         <button id="expBtn" class="top-link" type="button"><i data-lucide="download"></i><span>Respaldo</span></button>
         <label class="top-link" for="impFile"><i data-lucide="upload"></i><span>Restaurar</span></label>
@@ -89,7 +94,7 @@
             <p>Controla tus ingresos, gastos, deudas, ahorros y cuentas en un solo lugar.</p>
           </div>
           <div class="rates">
-            <span class="rates-title">Tasas en CLP</span>
+            <span id="ratesTitle" class="rates-title">Tasas base (en CLP)</span>
             <label>1 COP = <input id="rCOP" type="number" step="0.001" min="0"></label>
             <label>1 USD = <input id="rUSD" type="number" step="1" min="0"></label>
           </div>
@@ -146,8 +151,8 @@
   </div>
 </dialog>
 
-<script src="lucide.min.js?v=15"></script>
-<script src="firebase-client.js?v=15"></script>
-<script src="app.js?v=15"></script>
+<script src="lucide.min.js?v=16"></script>
+<script src="firebase-client.js?v=16"></script>
+<script src="app.js?v=16"></script>
 </body>
 </html>

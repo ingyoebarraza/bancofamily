@@ -25,12 +25,27 @@ let sessionToken = null; // In-memory only for passkey sessions
 let currentUser = null;
 let rates = {COP:0.24, USD:950};
 try { Object.assign(rates, JSON.parse(localStorage.getItem('bf_rates') || '{}')); } catch {}
+let displayCur = 'CLP';
+try {
+  const savedCur = localStorage.getItem('bf_display_cur');
+  if (CURRENCIES.includes(savedCur)) displayCur = savedCur;
+} catch {}
 
 const icon = n => `<i data-lucide="${(ICONS.includes(n) || n === 'layout-dashboard') ? n : 'wallet'}"></i>`;
 const draw = () => { if (window.lucide) lucide.createIcons(); };
 const safeCur = c => CURRENCIES.includes(c) ? c : 'CLP';
-const money = (v, c) => new Intl.NumberFormat('es-CL',{style:'currency',currency:safeCur(c),maximumFractionDigits:c==='USD'?2:0}).format(Number(v) || 0);
+const money = (v, c) => new Intl.NumberFormat(c==='COP'?'es-CO':'es-CL',{style:'currency',currency:safeCur(c),maximumFractionDigits:c==='USD'?2:0}).format(Number(v) || 0);
 const toCLP = (v, c) => c === 'CLP' ? v : v * (rates[c] || 0);
+const fromCLP = (v, c) => {
+  if (c === 'CLP') return v;
+  const rate = rates[c] || 0;
+  return rate > 0 ? v / rate : 0;
+};
+const convert = (v, from, to) => {
+  const num = Number(v) || 0;
+  if (from === to) return num;
+  return fromCLP(toCLP(num, from), to);
+};
 const sum = (k, f) => rows.filter(r => r.kind === k).reduce((a, r) => a + toCLP(Number(f(r)) || 0, r.currency), 0);
 
 const CRED_HINT_KEY = 'bf_cred_id';
@@ -68,16 +83,30 @@ $('#confirmDlg').addEventListener('cancel', () => { if (confirmResolver) { confi
 
 /* ---------- API en la nube ---------- */
 let authLoadAttempted = false;
+window.addEventListener('error', e => {
+  if (e.filename && e.filename.includes('firebase-client.js') && !window.BF_AUTH_ERROR) {
+    window.BF_AUTH_ERROR = e.message || 'Error al ejecutar el módulo de Google.';
+  }
+});
 async function waitAuth() {
   if (window.BF_AUTH) return window.BF_AUTH;
   if (window.BF_AUTH_ERROR) return null;
   if (!authLoadAttempted) {
     authLoadAttempted = true;
+    try {
+      if ('caches' in window) {
+        const keys = await caches.keys();
+        await Promise.all(keys.map(k => caches.delete(k)));
+      }
+    } catch {}
     await new Promise(resolve => {
       const s = document.createElement('script');
-      s.src = 'firebase-client.js?v=15&r=' + Date.now();
-      s.onload = () => resolve();
-      s.onerror = () => resolve();
+      s.src = 'firebase-client.js?v=16&r=' + Date.now();
+      s.onload = () => setTimeout(resolve, 50);
+      s.onerror = () => {
+        window.BF_AUTH_ERROR = 'No se pudo descargar firebase-client.js.';
+        resolve();
+      };
       document.head.appendChild(s);
     });
     if (window.BF_AUTH) return window.BF_AUTH;
@@ -432,6 +461,11 @@ function render() {
 
   $('#tabs').innerHTML = NAV.map(v => `<button class="side-item" role="tab" aria-selected="${v.k===tab}" data-tab="${v.k}">${icon(v.i)}<span>${esc(v.t)}</span></button>`).join('');
 
+  const cur = displayCur;
+  document.querySelectorAll('#curSwitch button').forEach(b => {
+    b.setAttribute('aria-pressed', String(b.dataset.cur === cur));
+  });
+
   const isSummary = tab === 'resumen';
   $('#summaryView').hidden = !isSummary;
   $('#listPanel').hidden = isSummary;
@@ -447,29 +481,52 @@ function render() {
       ['Cuentas',acc,''],
       ['Patrimonio neto',net,net>=0?'pos':'neg']
     ];
-    $('#summary').innerHTML = cards.map(([l,v,c]) => `<div class="card ${c}"><small>${esc(l)}</small><b>${money(v,'CLP')}</b></div>`).join('');
+    $('#summary').innerHTML = cards.map(([l,v,c]) => `<div class="card ${c}"><small>${esc(l)} (${cur})</small><b>${money(fromCLP(v,cur),cur)}</b></div>`).join('');
     $('#rCOP').value = rates.COP; $('#rUSD').value = rates.USD;
+    const rt = $('#ratesTitle');
+    if (rt) {
+      rt.textContent = cur === 'COP'
+        ? `Tasas base en CLP · 1 CLP ≈ ${(rates.COP > 0 ? 1 / rates.COP : 0).toFixed(2)} COP`
+        : cur === 'USD'
+          ? `Tasas base en CLP · 1 USD = ${money(rates.USD,'CLP')}`
+          : 'Tasas base (en CLP)';
+    }
     $('#quickLinks').innerHTML = Object.entries(KINDS).map(([k,v]) => {
       const count = rows.filter(r => r.kind === k).length;
-      const total = sum(k, r => r.amount);
+      const total = fromCLP(sum(k, r => r.amount), cur);
       return `<button type="button" class="quick-card" data-tab="${k}">
         <span class="quick-ico">${icon(v.i)}</span>
-        <span><strong>${esc(v.t)}</strong><small>${count} registro${count===1?'':'s'} · ${money(total,'CLP')}</small></span>
+        <span><strong>${esc(v.t)}</strong><small>${count} registro${count===1?'':'s'} · ${money(total,cur)} ${cur}</small></span>
       </button>`;
     }).join('');
   } else {
     const list = rows.filter(r => r.kind === tab);
-    const total = sum(tab, r => r.amount);
+    const total = fromCLP(sum(tab, r => r.amount), cur);
     $('#tabTitle').textContent = KINDS[tab].t;
-    $('#tabTotal').textContent = `${list.length} registro${list.length===1?'':'s'} · Total aprox. ${money(total,'CLP')}`;
-    $('#list').innerHTML = list.length ? list.map(r => `<div class="item"><div class="ico">${icon(r.icon)}</div>
-      <div><div class="n">${esc(r.name)}</div><div class="s">${esc(r.note || '')}${tab==='deuda'&&r.monthly?` Cuota ${money(r.monthly,r.currency)}/mes`:''}</div></div>
-      <div class="v">${money(r.amount,r.currency)}</div>
-      <div class="b"><button class="btn ghost" data-edit="${esc(r.id)}" aria-label="Editar ${esc(r.name)}">${icon('pencil')}</button><button class="btn ghost" data-del="${esc(r.id)}" aria-label="Eliminar ${esc(r.name)}">${icon('trash-2')}</button></div></div>`).join('')
+    $('#tabTotal').textContent = `${list.length} registro${list.length===1?'':'s'} · Total aprox. ${money(total,cur)} ${cur}`;
+    $('#list').innerHTML = list.length ? list.map(r => {
+      const converted = convert(r.amount, r.currency, cur);
+      const showOrig = r.currency !== cur;
+      const monthlyText = tab === 'deuda' && r.monthly
+        ? ` Cuota ${money(convert(r.monthly, r.currency, cur), cur)}/mes${showOrig ? ` (${money(r.monthly, r.currency)})` : ''}`
+        : '';
+      return `<div class="item"><div class="ico">${icon(r.icon)}</div>
+      <div><div class="n">${esc(r.name)}</div><div class="s">${esc(r.note || '')}${monthlyText}</div></div>
+      <div class="v">${money(converted,cur)}${showOrig ? `<small class="orig-val">Orig: ${money(r.amount,r.currency)} ${esc(r.currency)}</small>` : ''}</div>
+      <div class="b"><button class="btn ghost" data-edit="${esc(r.id)}" aria-label="Editar ${esc(r.name)}">${icon('pencil')}</button><button class="btn ghost" data-del="${esc(r.id)}" aria-label="Eliminar ${esc(r.name)}">${icon('trash-2')}</button></div></div>`;
+    }).join('')
       : '<p class="empty"><img class="mark big" src="favicon.png" alt=""><br>Aún no hay registros. Toca Agregar para crear el primero.</p>';
   }
   draw();
 }
+
+$('#curSwitch').addEventListener('click', e => {
+  const b = e.target.closest('button[data-cur]');
+  if (!b || !CURRENCIES.includes(b.dataset.cur)) return;
+  displayCur = b.dataset.cur;
+  try { localStorage.setItem('bf_display_cur', displayCur); } catch {}
+  render();
+});
 
 document.addEventListener('click', async e => {
   const t = e.target.closest('[data-tab],[data-edit],[data-del]'); if (!t) return;

@@ -76,6 +76,44 @@ export const entries = pgTable(
   (table) => [index('entries_user_kind_idx').on(table.userId, table.kind)]
 );
 
+export const movements = pgTable(
+  'movements',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    userId: integer('user_id')
+      .references(() => users.id, { onDelete: 'cascade' })
+      .notNull(),
+    entryDate: text('entry_date').notNull(),
+    concept: text('concept').notNull(),
+    type: text('type').notNull(),
+    amount: numeric('amount', { precision: 18, scale: 2 }).notNull().default('0'),
+    currency: text('currency').notNull().default('CLP'),
+    note: text('note'),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [index('movements_user_date_idx').on(table.userId, table.entryDate)]
+);
+
+export const projects = pgTable(
+  'projects',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    userId: integer('user_id')
+      .references(() => users.id, { onDelete: 'cascade' })
+      .notNull(),
+    name: text('name').notNull(),
+    budget: numeric('budget', { precision: 18, scale: 2 }).notNull().default('0'),
+    allocated: numeric('allocated', { precision: 18, scale: 2 }).notNull().default('0'),
+    currency: text('currency').notNull().default('CLP'),
+    status: text('status').notNull().default('en_progreso'),
+    note: text('note'),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [index('projects_user_idx').on(table.userId)]
+);
+
 export const userSettings = pgTable('user_settings', {
   userId: integer('user_id')
     .primaryKey()
@@ -88,6 +126,8 @@ export const userSettings = pgTable('user_settings', {
 export const usersRelations = relations(users, ({ many, one }) => ({
   passkeys: many(passkeyCredentials),
   entries: many(entries),
+  movements: many(movements),
+  projects: many(projects),
   settings: one(userSettings, {
     fields: [users.id],
     references: [userSettings.userId],
@@ -104,6 +144,20 @@ export const passkeyCredentialsRelations = relations(passkeyCredentials, ({ one 
 export const entriesRelations = relations(entries, ({ one }) => ({
   user: one(users, {
     fields: [entries.userId],
+    references: [users.id],
+  }),
+}));
+
+export const movementsRelations = relations(movements, ({ one }) => ({
+  user: one(users, {
+    fields: [movements.userId],
+    references: [users.id],
+  }),
+}));
+
+export const projectsRelations = relations(projects, ({ one }) => ({
+  user: one(users, {
+    fields: [projects.userId],
     references: [users.id],
   }),
 }));

@@ -1,8 +1,10 @@
-import { and, asc, eq, lt } from 'drizzle-orm';
+import { and, asc, desc, eq, lt } from 'drizzle-orm';
 import { db } from './index.ts';
 import {
   entries,
+  movements,
   passkeyCredentials,
+  projects,
   userSettings,
   users,
   webauthnChallenges,
@@ -389,3 +391,286 @@ export async function upsertSettingsForUser(
     throw dbError('upsertSettingsForUser', error);
   }
 }
+
+/* ---------- Movements (Libro de movimientos) ---------- */
+
+export type MovementType = 'ingreso' | 'debito';
+
+export interface MovementInput {
+  entryDate: string;
+  concept: string;
+  type: MovementType;
+  amount: number;
+  currency: EntryCurrency;
+  note: string | null;
+}
+
+export interface MovementDTO {
+  id: string;
+  entry_date: string;
+  concept: string;
+  type: string;
+  amount: number;
+  currency: string;
+  note: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+function toMovementDTO(row: typeof movements.$inferSelect): MovementDTO {
+  return {
+    id: row.id,
+    entry_date: row.entryDate,
+    concept: row.concept,
+    type: row.type,
+    amount: Number(row.amount),
+    currency: row.currency,
+    note: row.note,
+    created_at: row.createdAt.toISOString(),
+    updated_at: row.updatedAt.toISOString(),
+  };
+}
+
+export async function getMovementsForUser(userId: number): Promise<MovementDTO[]> {
+  try {
+    const rows = await db
+      .select()
+      .from(movements)
+      .where(eq(movements.userId, userId))
+      .orderBy(desc(movements.entryDate), desc(movements.createdAt));
+    return rows.map(toMovementDTO);
+  } catch (error) {
+    throw dbError('getMovementsForUser', error);
+  }
+}
+
+export async function createMovementForUser(
+  userId: number,
+  input: MovementInput
+): Promise<MovementDTO> {
+  try {
+    const result = await db
+      .insert(movements)
+      .values({
+        userId,
+        entryDate: input.entryDate,
+        concept: input.concept,
+        type: input.type,
+        amount: input.amount.toFixed(2),
+        currency: input.currency,
+        note: input.note,
+      })
+      .returning();
+    return toMovementDTO(result[0]);
+  } catch (error) {
+    throw dbError('createMovementForUser', error);
+  }
+}
+
+export async function createMovementsBulkForUser(
+  userId: number,
+  inputs: MovementInput[]
+): Promise<MovementDTO[]> {
+  try {
+    if (!inputs.length) return [];
+    const result = await db
+      .insert(movements)
+      .values(
+        inputs.map((input) => ({
+          userId,
+          entryDate: input.entryDate,
+          concept: input.concept,
+          type: input.type,
+          amount: input.amount.toFixed(2),
+          currency: input.currency,
+          note: input.note,
+        }))
+      )
+      .returning();
+    return result.map(toMovementDTO);
+  } catch (error) {
+    throw dbError('createMovementsBulkForUser', error);
+  }
+}
+
+export async function updateMovementForUser(
+  userId: number,
+  movementId: string,
+  input: MovementInput
+): Promise<MovementDTO | null> {
+  try {
+    const result = await db
+      .update(movements)
+      .set({
+        entryDate: input.entryDate,
+        concept: input.concept,
+        type: input.type,
+        amount: input.amount.toFixed(2),
+        currency: input.currency,
+        note: input.note,
+        updatedAt: new Date(),
+      })
+      .where(and(eq(movements.id, movementId), eq(movements.userId, userId)))
+      .returning();
+    return result[0] ? toMovementDTO(result[0]) : null;
+  } catch (error) {
+    throw dbError('updateMovementForUser', error);
+  }
+}
+
+export async function deleteMovementForUser(
+  userId: number,
+  movementId: string
+): Promise<boolean> {
+  try {
+    const result = await db
+      .delete(movements)
+      .where(and(eq(movements.id, movementId), eq(movements.userId, userId)))
+      .returning({ id: movements.id });
+    return result.length > 0;
+  } catch (error) {
+    throw dbError('deleteMovementForUser', error);
+  }
+}
+
+/* ---------- Projects (Proyectos) ---------- */
+
+export type ProjectStatus = 'planificado' | 'en_progreso' | 'pausado' | 'completado';
+
+export interface ProjectInput {
+  name: string;
+  budget: number;
+  allocated: number;
+  currency: EntryCurrency;
+  status: ProjectStatus;
+  note: string | null;
+}
+
+export interface ProjectDTO {
+  id: string;
+  name: string;
+  budget: number;
+  allocated: number;
+  currency: string;
+  status: string;
+  note: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+function toProjectDTO(row: typeof projects.$inferSelect): ProjectDTO {
+  return {
+    id: row.id,
+    name: row.name,
+    budget: Number(row.budget),
+    allocated: Number(row.allocated),
+    currency: row.currency,
+    status: row.status,
+    note: row.note,
+    created_at: row.createdAt.toISOString(),
+    updated_at: row.updatedAt.toISOString(),
+  };
+}
+
+export async function getProjectsForUser(userId: number): Promise<ProjectDTO[]> {
+  try {
+    const rows = await db
+      .select()
+      .from(projects)
+      .where(eq(projects.userId, userId))
+      .orderBy(asc(projects.createdAt));
+    return rows.map(toProjectDTO);
+  } catch (error) {
+    throw dbError('getProjectsForUser', error);
+  }
+}
+
+export async function createProjectForUser(
+  userId: number,
+  input: ProjectInput
+): Promise<ProjectDTO> {
+  try {
+    const result = await db
+      .insert(projects)
+      .values({
+        userId,
+        name: input.name,
+        budget: input.budget.toFixed(2),
+        allocated: input.allocated.toFixed(2),
+        currency: input.currency,
+        status: input.status,
+        note: input.note,
+      })
+      .returning();
+    return toProjectDTO(result[0]);
+  } catch (error) {
+    throw dbError('createProjectForUser', error);
+  }
+}
+
+export async function createProjectsBulkForUser(
+  userId: number,
+  inputs: ProjectInput[]
+): Promise<ProjectDTO[]> {
+  try {
+    if (!inputs.length) return [];
+    const result = await db
+      .insert(projects)
+      .values(
+        inputs.map((input) => ({
+          userId,
+          name: input.name,
+          budget: input.budget.toFixed(2),
+          allocated: input.allocated.toFixed(2),
+          currency: input.currency,
+          status: input.status,
+          note: input.note,
+        }))
+      )
+      .returning();
+    return result.map(toProjectDTO);
+  } catch (error) {
+    throw dbError('createProjectsBulkForUser', error);
+  }
+}
+
+export async function updateProjectForUser(
+  userId: number,
+  projectId: string,
+  input: ProjectInput
+): Promise<ProjectDTO | null> {
+  try {
+    const result = await db
+      .update(projects)
+      .set({
+        name: input.name,
+        budget: input.budget.toFixed(2),
+        allocated: input.allocated.toFixed(2),
+        currency: input.currency,
+        status: input.status,
+        note: input.note,
+        updatedAt: new Date(),
+      })
+      .where(and(eq(projects.id, projectId), eq(projects.userId, userId)))
+      .returning();
+    return result[0] ? toProjectDTO(result[0]) : null;
+  } catch (error) {
+    throw dbError('updateProjectForUser', error);
+  }
+}
+
+export async function deleteProjectForUser(
+  userId: number,
+  projectId: string
+): Promise<boolean> {
+  try {
+    const result = await db
+      .delete(projects)
+      .where(and(eq(projects.id, projectId), eq(projects.userId, userId)))
+      .returning({ id: projects.id });
+    return result.length > 0;
+  } catch (error) {
+    throw dbError('deleteProjectForUser', error);
+  }
+}
+

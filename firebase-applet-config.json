@@ -3,6 +3,7 @@
   "appId": "1:441321107863:web:e538e8ba0b94c2678694d2",
   "apiKey": "AIzaSyBxM_xrx0E6iSBQRsNonthBsBp2Esl3YxQ",
   "authDomain": "named-forge-ddrm3.firebaseapp.com",
+  "firestoreDatabaseId": "ai-studio-bancofamily-8e64f56d-abe3-46cf-b71f-09b30ce81139",
   "storageBucket": "named-forge-ddrm3.firebasestorage.app",
   "messagingSenderId": "441321107863",
   "measurementId": "",

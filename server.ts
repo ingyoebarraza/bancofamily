@@ -15,21 +15,35 @@ import {
   consumeWebAuthnChallenge,
   createEntriesBulkForUser,
   createEntryForUser,
+  createMovementForUser,
+  createMovementsBulkForUser,
   createPasskeyCredential,
   createPasskeyUser,
+  createProjectForUser,
+  createProjectsBulkForUser,
   deleteEntryForUser,
+  deleteMovementForUser,
+  deleteProjectForUser,
   getEntriesForUser,
+  getMovementsForUser,
   getPasskeyCredentialById,
   getPasskeyCredentialsForUser,
+  getProjectsForUser,
   getSettingsForUser,
   getUserById,
   saveWebAuthnChallenge,
   updateEntryForUser,
+  updateMovementForUser,
   updatePasskeyCounter,
+  updateProjectForUser,
   upsertSettingsForUser,
   type EntryCurrency,
   type EntryInput,
   type EntryKind,
+  type MovementInput,
+  type MovementType,
+  type ProjectInput,
+  type ProjectStatus,
 } from './src/db/queries.ts';
 import { createPasskeySessionToken } from './src/lib/session.ts';
 import { requireAuth, type AuthRequest } from './src/middleware/auth.ts';
@@ -134,6 +148,99 @@ function parseEntryInput(raw: unknown): EntryInput | null {
     monthly,
     currency: currency as EntryCurrency,
     icon: ALLOWED_ICONS.has(rawIcon) ? rawIcon : 'wallet',
+    note,
+  };
+}
+
+const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+const ALLOWED_MOV_TYPES = new Set<MovementType>(['ingreso', 'debito']);
+const ALLOWED_PROJ_STATUSES = new Set<ProjectStatus>([
+  'planificado',
+  'en_progreso',
+  'pausado',
+  'completado',
+]);
+
+function isValidIsoDate(s: string): boolean {
+  if (!DATE_RE.test(s)) return false;
+  const [y, m, d] = s.split('-').map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  return (
+    dt.getUTCFullYear() === y &&
+    dt.getUTCMonth() === m - 1 &&
+    dt.getUTCDate() === d
+  );
+}
+
+function parseMovementInput(raw: unknown): MovementInput | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const obj = raw as Record<string, unknown>;
+  const entryDate = typeof obj['entry_date'] === 'string' ? obj['entry_date'].trim() : '';
+  const concept = typeof obj['concept'] === 'string' ? obj['concept'].trim() : '';
+  const type = typeof obj['type'] === 'string' ? obj['type'] : '';
+  const amount = Number(obj['amount']);
+  const currency = typeof obj['currency'] === 'string' ? obj['currency'] : '';
+  const noteRaw = obj['note'];
+
+  if (!isValidIsoDate(entryDate)) return null;
+  if (!concept || concept.length > 120) return null;
+  if (!ALLOWED_MOV_TYPES.has(type as MovementType)) return null;
+  if (!Number.isFinite(amount) || amount < 0 || amount > MAX_AMOUNT) return null;
+  if (!ALLOWED_CURRENCIES.has(currency as EntryCurrency)) return null;
+
+  let note: string | null = null;
+  if (typeof noteRaw === 'string') {
+    const trimmed = noteRaw.trim();
+    if (trimmed.length > 200) return null;
+    note = trimmed || null;
+  } else if (noteRaw !== null && noteRaw !== undefined) {
+    return null;
+  }
+
+  return {
+    entryDate,
+    concept,
+    type: type as MovementType,
+    amount,
+    currency: currency as EntryCurrency,
+    note,
+  };
+}
+
+function parseProjectInput(raw: unknown): ProjectInput | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const obj = raw as Record<string, unknown>;
+  const name = typeof obj['name'] === 'string' ? obj['name'].trim() : '';
+  const budget = Number(obj['budget']);
+  const allocated =
+    obj['allocated'] === '' || obj['allocated'] === null || obj['allocated'] === undefined
+      ? 0
+      : Number(obj['allocated']);
+  const currency = typeof obj['currency'] === 'string' ? obj['currency'] : '';
+  const status = typeof obj['status'] === 'string' ? obj['status'] : 'en_progreso';
+  const noteRaw = obj['note'];
+
+  if (!name || name.length > 80) return null;
+  if (!Number.isFinite(budget) || budget < 0 || budget > MAX_AMOUNT) return null;
+  if (!Number.isFinite(allocated) || allocated < 0 || allocated > MAX_AMOUNT) return null;
+  if (!ALLOWED_CURRENCIES.has(currency as EntryCurrency)) return null;
+  if (!ALLOWED_PROJ_STATUSES.has(status as ProjectStatus)) return null;
+
+  let note: string | null = null;
+  if (typeof noteRaw === 'string') {
+    const trimmed = noteRaw.trim();
+    if (trimmed.length > 240) return null;
+    note = trimmed || null;
+  } else if (noteRaw !== null && noteRaw !== undefined) {
+    return null;
+  }
+
+  return {
+    name,
+    budget,
+    allocated,
+    currency: currency as EntryCurrency,
+    status: status as ProjectStatus,
     note,
   };
 }
@@ -530,11 +637,13 @@ app.get('/api/me', requireAuth, (req: AuthRequest, res: Response) => {
 app.get('/api/entries', requireAuth, async (req: AuthRequest, res: Response) => {
   try {
     const userId = req.auth!.userId;
-    const [entries, rates] = await Promise.all([
+    const [entries, rates, movements, projects] = await Promise.all([
       getEntriesForUser(userId),
       getSettingsForUser(userId),
+      getMovementsForUser(userId),
+      getProjectsForUser(userId),
     ]);
-    res.json({ entries, rates });
+    res.json({ entries, rates, movements, projects });
   } catch (error) {
     const message = error instanceof Error ? error.message : 'No se pudieron cargar los datos.';
     res.status(500).json({ error: message });
@@ -650,6 +759,206 @@ app.put('/api/rates', requireAuth, async (req: AuthRequest, res: Response) => {
     res.json({ rates });
   } catch (error) {
     const message = error instanceof Error ? error.message : 'No se pudieron guardar las tasas.';
+    res.status(500).json({ error: message });
+  }
+});
+
+/* ---------- Movements API (Libro de movimientos) ---------- */
+
+app.get('/api/movements', requireAuth, async (req: AuthRequest, res: Response) => {
+  try {
+    const movements = await getMovementsForUser(req.auth!.userId);
+    res.json({ movements });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : 'No se pudieron cargar los movimientos.';
+    res.status(500).json({ error: message });
+  }
+});
+
+app.post('/api/movements', requireAuth, async (req: AuthRequest, res: Response) => {
+  const input = parseMovementInput(req.body);
+  if (!input) {
+    res.status(400).json({ error: 'Datos del movimiento no válidos.' });
+    return;
+  }
+
+  try {
+    const movement = await createMovementForUser(req.auth!.userId, input);
+    res.status(201).json({ movement });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : 'No se pudo guardar el movimiento.';
+    res.status(500).json({ error: message });
+  }
+});
+
+app.post('/api/movements/bulk', requireAuth, async (req: AuthRequest, res: Response) => {
+  const rawRows = (req.body as { rows?: unknown } | undefined)?.rows;
+  if (!Array.isArray(rawRows) || rawRows.length === 0 || rawRows.length > 500) {
+    res.status(400).json({ error: 'Movimientos no válidos (máximo 500).' });
+    return;
+  }
+
+  const parsed: MovementInput[] = [];
+  for (const row of rawRows) {
+    const item = parseMovementInput(row);
+    if (item) parsed.push(item);
+  }
+  if (!parsed.length) {
+    res.status(400).json({ error: 'No hay movimientos válidos para restaurar.' });
+    return;
+  }
+
+  try {
+    const created = await createMovementsBulkForUser(req.auth!.userId, parsed);
+    res.status(201).json({ movements: created });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : 'No se pudieron restaurar los movimientos.';
+    res.status(500).json({ error: message });
+  }
+});
+
+app.put('/api/movements/:id', requireAuth, async (req: AuthRequest, res: Response) => {
+  const movementId = String(req.params['id'] || '');
+  if (!UUID_RE.test(movementId)) {
+    res.status(400).json({ error: 'Identificador de movimiento no válido.' });
+    return;
+  }
+
+  const input = parseMovementInput(req.body);
+  if (!input) {
+    res.status(400).json({ error: 'Datos del movimiento no válidos.' });
+    return;
+  }
+
+  try {
+    const movement = await updateMovementForUser(req.auth!.userId, movementId, input);
+    if (!movement) {
+      res.status(404).json({ error: 'Movimiento no encontrado.' });
+      return;
+    }
+    res.json({ movement });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : 'No se pudo actualizar el movimiento.';
+    res.status(500).json({ error: message });
+  }
+});
+
+app.delete('/api/movements/:id', requireAuth, async (req: AuthRequest, res: Response) => {
+  const movementId = String(req.params['id'] || '');
+  if (!UUID_RE.test(movementId)) {
+    res.status(400).json({ error: 'Identificador de movimiento no válido.' });
+    return;
+  }
+
+  try {
+    const deleted = await deleteMovementForUser(req.auth!.userId, movementId);
+    if (!deleted) {
+      res.status(404).json({ error: 'Movimiento no encontrado.' });
+      return;
+    }
+    res.json({ deleted: true });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : 'No se pudo eliminar el movimiento.';
+    res.status(500).json({ error: message });
+  }
+});
+
+/* ---------- Projects API (Proyectos) ---------- */
+
+app.get('/api/projects', requireAuth, async (req: AuthRequest, res: Response) => {
+  try {
+    const projects = await getProjectsForUser(req.auth!.userId);
+    res.json({ projects });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : 'No se pudieron cargar los proyectos.';
+    res.status(500).json({ error: message });
+  }
+});
+
+app.post('/api/projects', requireAuth, async (req: AuthRequest, res: Response) => {
+  const input = parseProjectInput(req.body);
+  if (!input) {
+    res.status(400).json({ error: 'Datos del proyecto no válidos.' });
+    return;
+  }
+
+  try {
+    const project = await createProjectForUser(req.auth!.userId, input);
+    res.status(201).json({ project });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : 'No se pudo guardar el proyecto.';
+    res.status(500).json({ error: message });
+  }
+});
+
+app.post('/api/projects/bulk', requireAuth, async (req: AuthRequest, res: Response) => {
+  const rawRows = (req.body as { rows?: unknown } | undefined)?.rows;
+  if (!Array.isArray(rawRows) || rawRows.length === 0 || rawRows.length > 500) {
+    res.status(400).json({ error: 'Proyectos no válidos (máximo 500).' });
+    return;
+  }
+
+  const parsed: ProjectInput[] = [];
+  for (const row of rawRows) {
+    const item = parseProjectInput(row);
+    if (item) parsed.push(item);
+  }
+  if (!parsed.length) {
+    res.status(400).json({ error: 'No hay proyectos válidos para restaurar.' });
+    return;
+  }
+
+  try {
+    const created = await createProjectsBulkForUser(req.auth!.userId, parsed);
+    res.status(201).json({ projects: created });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : 'No se pudieron restaurar los proyectos.';
+    res.status(500).json({ error: message });
+  }
+});
+
+app.put('/api/projects/:id', requireAuth, async (req: AuthRequest, res: Response) => {
+  const projectId = String(req.params['id'] || '');
+  if (!UUID_RE.test(projectId)) {
+    res.status(400).json({ error: 'Identificador de proyecto no válido.' });
+    return;
+  }
+
+  const input = parseProjectInput(req.body);
+  if (!input) {
+    res.status(400).json({ error: 'Datos del proyecto no válidos.' });
+    return;
+  }
+
+  try {
+    const project = await updateProjectForUser(req.auth!.userId, projectId, input);
+    if (!project) {
+      res.status(404).json({ error: 'Proyecto no encontrado.' });
+      return;
+    }
+    res.json({ project });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : 'No se pudo actualizar el proyecto.';
+    res.status(500).json({ error: message });
+  }
+});
+
+app.delete('/api/projects/:id', requireAuth, async (req: AuthRequest, res: Response) => {
+  const projectId = String(req.params['id'] || '');
+  if (!UUID_RE.test(projectId)) {
+    res.status(400).json({ error: 'Identificador de proyecto no válido.' });
+    return;
+  }
+
+  try {
+    const deleted = await deleteProjectForUser(req.auth!.userId, projectId);
+    if (!deleted) {
+      res.status(404).json({ error: 'Proyecto no encontrado.' });
+      return;
+    }
+    res.json({ deleted: true });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : 'No se pudo eliminar el proyecto.';
     res.status(500).json({ error: message });
   }
 });

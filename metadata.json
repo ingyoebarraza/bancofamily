@@ -1,4 +1,8 @@
 {
   "name": "BancoFamily",
-  "description": "Panel de control financiero de la Familia Barraza Duran"
+  "description": "Panel de control financiero de la Familia Barraza Duran",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
 }

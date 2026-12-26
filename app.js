@@ -12,6 +12,14 @@ const KINDS = {
   cuenta:{t:'Cuentas',i:'wallet',tpl:[['Cuenta corriente','wallet'],['Cuenta de ahorro','piggy-bank'],['Efectivo','banknote']]}
 };
 
+const MOV_TYPES = ['ingreso','debito'];
+const PROJ_STATUS = {
+  planificado:'Planificado',
+  en_progreso:'En progreso',
+  pausado:'Pausado',
+  completado:'Completado'
+};
+const PROJ_STATUSES = Object.keys(PROJ_STATUS);
 const NAV = [
   { k: 'resumen', t: 'Resumen', i: 'layout-dashboard' },
   { k: 'ingreso', t: 'Ingresos', i: 'trending-up' },
@@ -19,8 +27,13 @@ const NAV = [
   { k: 'deuda', t: 'Deudas', i: 'credit-card' },
   { k: 'ahorro', t: 'Ahorros', i: 'piggy-bank' },
   { k: 'cuenta', t: 'Cuentas', i: 'wallet' },
+  { k: 'proyecto', t: 'Proyectos', i: 'folder-kanban' },
+  { k: 'movimiento', t: 'Movimientos', i: 'file-spreadsheet' },
 ];
-let rows = [], tab = 'resumen', editing = null, pick = 'wallet', hiddenAt = 0;
+const NAV_ICONS = ['layout-dashboard','folder-kanban','file-spreadsheet'];
+let rows = [], movementsList = [], projectsList = [];
+let tab = 'resumen', editing = null, editingProj = null, pick = 'wallet', hiddenAt = 0;
+let movTypeFilter = 'all', movMonthFilter = '';
 let sessionToken = null; // In-memory only for passkey sessions
 let currentUser = null;
 let rates = {COP:0.24, USD:950};
@@ -31,7 +44,7 @@ try {
   if (CURRENCIES.includes(savedCur)) displayCur = savedCur;
 } catch {}
 
-const icon = n => `<i data-lucide="${(ICONS.includes(n) || n === 'layout-dashboard') ? n : 'wallet'}"></i>`;
+const icon = n => `<i data-lucide="${(ICONS.includes(n) || NAV_ICONS.includes(n)) ? n : 'wallet'}"></i>`;
 const draw = () => { if (window.lucide) lucide.createIcons(); };
 const safeCur = c => CURRENCIES.includes(c) ? c : 'CLP';
 const money = (v, c) => new Intl.NumberFormat(c==='COP'?'es-CO':'es-CL',{style:'currency',currency:safeCur(c),maximumFractionDigits:c==='USD'?2:0}).format(Number(v) || 0);
@@ -47,6 +60,13 @@ const convert = (v, from, to) => {
   return fromCLP(toCLP(num, from), to);
 };
 const sum = (k, f) => rows.filter(r => r.kind === k).reduce((a, r) => a + toCLP(Number(f(r)) || 0, r.currency), 0);
+const sumMov = (t, list = movementsList) => list.filter(m => m.type === t).reduce((a, m) => a + toCLP(Number(m.amount) || 0, m.currency), 0);
+const todayIso = () => {
+  const d = new Date();
+  const y = d.getFullYear(), m = String(d.getMonth() + 1).padStart(2, '0'), day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+};
+const isValidDate = s => /^\d{4}-\d{2}-\d{2}$/.test(s);
 
 const CRED_HINT_KEY = 'bf_cred_id';
 const getCredHint = () => { try { return localStorage.getItem(CRED_HINT_KEY) || ''; } catch { return ''; } };
@@ -101,7 +121,7 @@ async function waitAuth() {
     } catch {}
     await new Promise(resolve => {
       const s = document.createElement('script');
-      s.src = 'firebase-client.js?v=16&r=' + Date.now();
+      s.src = 'firebase-client.js?v=17&r=' + Date.now();
       s.onload = () => setTimeout(resolve, 50);
       s.onerror = () => {
         window.BF_AUTH_ERROR = 'No se pudo descargar firebase-client.js.';
@@ -291,6 +311,8 @@ async function enter() {
   try {
     const data = await apiFetch('/api/entries');
     rows = Array.isArray(data.entries) ? data.entries : [];
+    movementsList = Array.isArray(data.movements) ? data.movements : [];
+    projectsList = Array.isArray(data.projects) ? data.projects : [];
     if (data.rates && Number.isFinite(+data.rates.COP) && Number.isFinite(+data.rates.USD)) {
       rates = { COP: +data.rates.COP, USD: +data.rates.USD };
       try { localStorage.setItem('bf_rates', JSON.stringify(rates)); } catch {}
@@ -310,9 +332,14 @@ async function enter() {
 
 async function lock() {
   rows = [];
+  movementsList = [];
+  projectsList = [];
   sessionToken = null;
   $('#list').textContent = '';
   $('#summary').textContent = '';
+  $('#movBody').textContent = '';
+  $('#movFoot').textContent = '';
+  $('#projGrid').textContent = '';
   appMsg('');
   const auth = await waitAuth();
   const fbUser = auth ? await auth.getCurrentUser() : null;
@@ -449,8 +476,163 @@ document.addEventListener('visibilitychange', () => {
 });
 
 /* ---------- Render ---------- */
+function updateMovPreview() {
+  const el = $('#mEqPreview');
+  if (!el) return;
+  const amt = parseFloat($('#mAmount').value);
+  const c = safeCur($('#mCur').value);
+  const t = $('#mType').value === 'debito' ? 'debito' : 'ingreso';
+  if (!Number.isFinite(amt) || amt <= 0) {
+    el.textContent = '—';
+    el.className = 'cell-eq cell-preview';
+    return;
+  }
+  const eq = convert(amt, c, displayCur);
+  el.textContent = `${t === 'debito' ? '−' : '+'}${money(eq, displayCur)}`;
+  el.className = `cell-eq ${t === 'debito' ? 'eq-debito' : 'eq-ingreso'}`;
+}
+
+function renderMovements(cur) {
+  const months = [...new Set(movementsList.map(m => String(m.entry_date || '').slice(0, 7)).filter(Boolean))].sort().reverse();
+  const selMonth = $('#movMonth');
+  if (movMonthFilter && !months.includes(movMonthFilter)) movMonthFilter = '';
+  selMonth.innerHTML = `<option value="">Todos los meses</option>${months.map(ym => `<option value="${esc(ym)}"${ym === movMonthFilter ? ' selected' : ''}>${esc(ym)}</option>`).join('')}`;
+
+  document.querySelectorAll('#movTypeFilter button').forEach(b => {
+    b.setAttribute('aria-pressed', String(b.dataset.movType === movTypeFilter));
+  });
+
+  if (!$('#mDate').value) $('#mDate').value = todayIso();
+  if (!$('#mCur').dataset.touched) $('#mCur').value = cur;
+  $('#movEqHead').textContent = `Equivalente (${cur})`;
+  updateMovPreview();
+
+  const filtered = movementsList.filter(m => {
+    if (movTypeFilter !== 'all' && m.type !== movTypeFilter) return false;
+    if (movMonthFilter && !String(m.entry_date || '').startsWith(movMonthFilter)) return false;
+    return true;
+  });
+
+  const movIncCLP = sumMov('ingreso', filtered);
+  const movDebCLP = sumMov('debito', filtered);
+  const netCLP = movIncCLP - movDebCLP;
+
+  $('#movSub').textContent = `${filtered.length} movimiento${filtered.length === 1 ? '' : 's'} mostrado${filtered.length === 1 ? '' : 's'} · Los débitos descuentan directo de Ingresos al mes (no se duplican en Gastos).`;
+  $('#movSummary').innerHTML = `
+    <div class="strip-cell pos"><small>Ingresos del libro (${cur})</small><strong>+${money(fromCLP(movIncCLP, cur), cur)}</strong></div>
+    <div class="strip-cell neg"><small>Débitos descontados (${cur})</small><strong>−${money(fromCLP(movDebCLP, cur), cur)}</strong></div>
+    <div class="strip-cell ${netCLP >= 0 ? 'pos' : 'neg'}"><small>Efecto neto en Ingresos al mes (${cur})</small><strong>${netCLP >= 0 ? '+' : '−'}${money(fromCLP(Math.abs(netCLP), cur), cur)}</strong></div>
+  `;
+
+  if (!filtered.length) {
+    $('#movBody').innerHTML = `<tr><td colspan="7" class="cell-empty">Sin movimientos aún. Usa la fila superior para registrar tu primer ingreso o débito.</td></tr>`;
+    $('#movFoot').innerHTML = '';
+    return;
+  }
+
+  $('#movBody').innerHTML = filtered.map(m => {
+    const isDeb = m.type === 'debito';
+    const eq = convert(m.amount, m.currency, cur);
+    const curOpts = CURRENCIES.map(c => `<option value="${c}"${c === m.currency ? ' selected' : ''}>${c}</option>`).join('');
+    return `<tr data-mov-id="${esc(m.id)}">
+      <td><input type="date" data-field="entry_date" value="${esc(m.entry_date)}" aria-label="Fecha"></td>
+      <td><input type="text" maxlength="120" data-field="concept" value="${esc(m.concept)}" aria-label="Concepto"></td>
+      <td><select data-field="type" class="${isDeb ? 'type-debito' : 'type-ingreso'}" aria-label="Tipo">
+        <option value="ingreso"${!isDeb ? ' selected' : ''}>Ingreso</option>
+        <option value="debito"${isDeb ? ' selected' : ''}>Débito</option>
+      </select></td>
+      <td><input type="number" step="0.01" min="0" data-field="amount" value="${esc(m.amount)}" aria-label="Monto"></td>
+      <td><select data-field="currency" aria-label="Moneda">${curOpts}</select></td>
+      <td class="cell-eq ${isDeb ? 'eq-debito' : 'eq-ingreso'}">${isDeb ? '−' : '+'}${money(eq, cur)}</td>
+      <td class="cell-act"><button type="button" class="btn ghost btn-icon danger-ghost" data-del-mov="${esc(m.id)}" aria-label="Eliminar ${esc(m.concept)}">${icon('trash-2')}</button></td>
+    </tr>`;
+  }).join('');
+
+  $('#movFoot').innerHTML = `<tr>
+    <td colspan="5" class="foot-label">Efecto neto mostrado (${filtered.length} fila${filtered.length === 1 ? '' : 's'}) · Ingresos ${money(fromCLP(movIncCLP, cur), cur)} − Débitos ${money(fromCLP(movDebCLP, cur), cur)}</td>
+    <td class="foot-eq ${netCLP >= 0 ? 'pos' : 'neg'}">${netCLP >= 0 ? '+' : '−'}${money(fromCLP(Math.abs(netCLP), cur), cur)}</td>
+    <td></td>
+  </tr>`;
+}
+
+function renderProjects(cur) {
+  const totalBudgetCLP = projectsList.reduce((a, p) => a + toCLP(Number(p.budget) || 0, p.currency), 0);
+  const totalAllocCLP = projectsList.reduce((a, p) => a + toCLP(Number(p.allocated) || 0, p.currency), 0);
+  const remainCLP = totalBudgetCLP - totalAllocCLP;
+  const globalPct = totalBudgetCLP > 0 ? Math.min(100, Math.round((totalAllocCLP / totalBudgetCLP) * 100)) : 0;
+
+  $('#projSub').textContent = `${projectsList.length} proyecto${projectsList.length === 1 ? '' : 's'} · Meta total aprox. ${money(fromCLP(totalBudgetCLP, cur), cur)} ${cur}`;
+  $('#projSummary').innerHTML = `
+    <div class="strip-cell"><small>Presupuesto total (${cur})</small><strong>${money(fromCLP(totalBudgetCLP, cur), cur)}</strong></div>
+    <div class="strip-cell"><small>Asignado / gastado (${cur})</small><strong>${money(fromCLP(totalAllocCLP, cur), cur)}</strong></div>
+    <div class="strip-cell ${remainCLP < 0 ? 'neg' : ''}"><small>${remainCLP < 0 ? 'Excedido' : 'Por asignar'} (${cur})</small><strong>${money(fromCLP(Math.abs(remainCLP), cur), cur)}</strong></div>
+    <div class="strip-cell ${globalPct >= 100 && totalBudgetCLP > 0 ? 'pos' : ''}"><small>Avance global</small><strong>${globalPct}%</strong></div>
+  `;
+
+  if (!projectsList.length) {
+    $('#projGrid').innerHTML = '<p class="empty"><img class="mark big" src="favicon.png" alt=""><br>Aún no tienes proyectos. Toca Nuevo proyecto para planificar el primero.</p>';
+    return;
+  }
+
+  $('#projGrid').innerHTML = projectsList.map(p => {
+    const budget = Number(p.budget) || 0;
+    const alloc = Number(p.allocated) || 0;
+    const rawPct = budget > 0 ? Math.round((alloc / budget) * 100) : (p.status === 'completado' ? 100 : 0);
+    const barPct = Math.max(0, Math.min(100, rawPct));
+    const isOver = budget > 0 && alloc > budget;
+    const isDone = p.status === 'completado' || (!isOver && rawPct >= 100 && budget > 0);
+    const stKey = PROJ_STATUS[p.status] ? p.status : 'en_progreso';
+    const showOrig = p.currency !== cur;
+    const budgetConv = convert(budget, p.currency, cur);
+    const allocConv = convert(alloc, p.currency, cur);
+    const remConv = budgetConv - allocConv;
+
+    return `<article class="proj-card">
+      <div class="proj-head">
+        <h2 class="proj-title">${esc(p.name)}</h2>
+        <span class="proj-status st-${stKey}">${esc(PROJ_STATUS[stKey])}</span>
+      </div>
+      ${p.note ? `<p class="proj-note">${esc(p.note)}</p>` : ''}
+      <div class="proj-prog-block">
+        <div class="proj-prog-head">
+          <span>Avance</span>
+          <span class="proj-pct${isDone ? ' done' : isOver ? ' over' : ''}">${rawPct}%</span>
+        </div>
+        <progress class="prog${isDone ? ' done' : isOver ? ' over' : ''}" max="100" value="${barPct}" aria-label="Avance de ${esc(p.name)}"></progress>
+      </div>
+      <div class="proj-stats">
+        <div class="proj-stat">
+          <small>Asignado / gastado</small>
+          <strong>${money(allocConv, cur)}</strong>
+          ${showOrig ? `<small class="orig-val">Orig: ${money(alloc, p.currency)} ${esc(p.currency)}</small>` : ''}
+        </div>
+        <div class="proj-stat">
+          <small>Presupuesto / meta</small>
+          <strong>${money(budgetConv, cur)}</strong>
+          ${showOrig ? `<small class="orig-val">Orig: ${money(budget, p.currency)} ${esc(p.currency)}</small>` : ''}
+        </div>
+        <div class="proj-stat ${isOver ? 'over' : 'rem'}">
+          <small>${isOver ? 'Excedido' : 'Disponible'}</small>
+          <strong>${money(Math.abs(remConv), cur)}</strong>
+        </div>
+        <div class="proj-stat">
+          <small>Moneda base</small>
+          <strong>${esc(p.currency)}</strong>
+        </div>
+      </div>
+      <div class="proj-actions">
+        <button type="button" class="btn ghost btn-sm" data-edit-proj="${esc(p.id)}">${icon('pencil')} Editar</button>
+        <button type="button" class="btn ghost btn-sm danger-ghost" data-del-proj="${esc(p.id)}" aria-label="Eliminar ${esc(p.name)}">${icon('trash-2')}</button>
+      </div>
+    </article>`;
+  }).join('');
+}
+
 function render() {
-  const inc = sum('ingreso', r => r.amount), exp = sum('gasto', r => r.amount), cuo = sum('deuda', r => r.monthly);
+  const baseInc = sum('ingreso', r => r.amount);
+  const movInc = sumMov('ingreso'), movDeb = sumMov('debito');
+  const inc = baseInc + movInc - movDeb;
+  const exp = sum('gasto', r => r.amount), cuo = sum('deuda', r => r.monthly);
   const debt = sum('deuda', r => r.amount), sav = sum('ahorro', r => r.amount), acc = sum('cuenta', r => r.amount);
   const bal = inc - exp - cuo, net = sav + acc - debt;
   const activeNav = NAV.find(n => n.k === tab) || NAV[0];
@@ -467,21 +649,29 @@ function render() {
   });
 
   const isSummary = tab === 'resumen';
+  const isMov = tab === 'movimiento';
+  const isProj = tab === 'proyecto';
+  const isList = !isSummary && !isMov && !isProj;
   $('#summaryView').hidden = !isSummary;
-  $('#listPanel').hidden = isSummary;
+  $('#listPanel').hidden = !isList;
+  $('#movementsPanel').hidden = !isMov;
+  $('#projectsPanel').hidden = !isProj;
 
   if (isSummary) {
+    const incSub = movementsList.length
+      ? `Base ${money(fromCLP(baseInc,cur),cur)} · +${money(fromCLP(movInc,cur),cur)} · −${money(fromCLP(movDeb,cur),cur)}`
+      : '';
     const cards = [
-      ['Ingresos al mes',inc,''],
-      ['Gastos al mes',exp,'o'],
-      ['Cuotas de deudas al mes',cuo,'o'],
-      ['Balance mensual',bal,bal>=0?'pos':'neg'],
-      ['Deuda total',debt,'o'],
-      ['Ahorros e inversiones',sav,''],
-      ['Cuentas',acc,''],
-      ['Patrimonio neto',net,net>=0?'pos':'neg']
+      ['Ingresos al mes',inc,'',incSub],
+      ['Gastos al mes',exp,'o',''],
+      ['Cuotas de deudas al mes',cuo,'o',''],
+      ['Balance mensual',bal,bal>=0?'pos':'neg',''],
+      ['Deuda total',debt,'o',''],
+      ['Ahorros e inversiones',sav,'',''],
+      ['Cuentas',acc,'',''],
+      ['Patrimonio neto',net,net>=0?'pos':'neg','']
     ];
-    $('#summary').innerHTML = cards.map(([l,v,c]) => `<div class="card ${c}"><small>${esc(l)} (${cur})</small><b>${money(fromCLP(v,cur),cur)}</b></div>`).join('');
+    $('#summary').innerHTML = cards.map(([l,v,c,sub]) => `<div class="card ${c}"><small>${esc(l)} (${cur})</small><b>${money(fromCLP(v,cur),cur)}</b>${sub ? `<span class="card-sub">${esc(sub)}</span>` : ''}</div>`).join('');
     $('#rCOP').value = rates.COP; $('#rUSD').value = rates.USD;
     const rt = $('#ratesTitle');
     if (rt) {
@@ -491,14 +681,29 @@ function render() {
           ? `Tasas base en CLP · 1 USD = ${money(rates.USD,'CLP')}`
           : 'Tasas base (en CLP)';
     }
-    $('#quickLinks').innerHTML = Object.entries(KINDS).map(([k,v]) => {
+    const kindCards = Object.entries(KINDS).map(([k,v]) => {
       const count = rows.filter(r => r.kind === k).length;
       const total = fromCLP(sum(k, r => r.amount), cur);
       return `<button type="button" class="quick-card" data-tab="${k}">
         <span class="quick-ico">${icon(v.i)}</span>
         <span><strong>${esc(v.t)}</strong><small>${count} registro${count===1?'':'s'} · ${money(total,cur)} ${cur}</small></span>
       </button>`;
-    }).join('');
+    });
+    const projTotalCLP = projectsList.reduce((a, p) => a + toCLP(Number(p.budget) || 0, p.currency), 0);
+    const projCard = `<button type="button" class="quick-card" data-tab="proyecto">
+      <span class="quick-ico">${icon('folder-kanban')}</span>
+      <span><strong>Proyectos</strong><small>${projectsList.length} proyecto${projectsList.length===1?'':'s'} · Meta ${money(fromCLP(projTotalCLP,cur),cur)} ${cur}</small></span>
+    </button>`;
+    const movNetCLP = movInc - movDeb;
+    const movCard = `<button type="button" class="quick-card" data-tab="movimiento">
+      <span class="quick-ico">${icon('file-spreadsheet')}</span>
+      <span><strong>Movimientos</strong><small>${movementsList.length} fila${movementsList.length===1?'':'s'} · Neto ${movNetCLP>=0?'+':'−'}${money(fromCLP(Math.abs(movNetCLP),cur),cur)} ${cur}</small></span>
+    </button>`;
+    $('#quickLinks').innerHTML = [...kindCards, projCard, movCard].join('');
+  } else if (isMov) {
+    renderMovements(cur);
+  } else if (isProj) {
+    renderProjects(cur);
   } else {
     const list = rows.filter(r => r.kind === tab);
     const total = fromCLP(sum(tab, r => r.amount), cur);
@@ -529,7 +734,7 @@ $('#curSwitch').addEventListener('click', e => {
 });
 
 document.addEventListener('click', async e => {
-  const t = e.target.closest('[data-tab],[data-edit],[data-del]'); if (!t) return;
+  const t = e.target.closest('[data-tab],[data-edit],[data-del],[data-del-mov],[data-edit-proj],[data-del-proj]'); if (!t) return;
   if (t.dataset.tab) { tab = t.dataset.tab; render(); }
   else if (t.dataset.edit) openForm(rows.find(r => r.id === t.dataset.edit));
   else if (t.dataset.del) {
@@ -542,6 +747,30 @@ document.addEventListener('click', async e => {
       render();
     } catch (err) {
       appMsg(err?.message || 'No se pudo eliminar el registro.');
+    }
+  } else if (t.dataset.delMov) {
+    const ok = await askConfirm('¿Eliminar esta fila del libro de movimientos?', 'Eliminar movimiento');
+    if (!ok) return;
+    try {
+      await apiFetch(`/api/movements/${encodeURIComponent(t.dataset.delMov)}`, { method: 'DELETE' });
+      movementsList = movementsList.filter(m => m.id !== t.dataset.delMov);
+      appMsg('');
+      render();
+    } catch (err) {
+      appMsg(err?.message || 'No se pudo eliminar el movimiento.');
+    }
+  } else if (t.dataset.editProj) {
+    openProjForm(projectsList.find(p => p.id === t.dataset.editProj));
+  } else if (t.dataset.delProj) {
+    const ok = await askConfirm('¿Eliminar este proyecto de la nube?', 'Eliminar proyecto');
+    if (!ok) return;
+    try {
+      await apiFetch(`/api/projects/${encodeURIComponent(t.dataset.delProj)}`, { method: 'DELETE' });
+      projectsList = projectsList.filter(p => p.id !== t.dataset.delProj);
+      appMsg('');
+      render();
+    } catch (err) {
+      appMsg(err?.message || 'No se pudo eliminar el proyecto.');
     }
   }
 });
@@ -608,12 +837,153 @@ $('#form').addEventListener('submit', async e => {
   }
 });
 
+/* ---------- Libro de movimientos (tipo Excel) ---------- */
+$('#mCur').addEventListener('change', () => { $('#mCur').dataset.touched = '1'; updateMovPreview(); });
+['mAmount','mType'].forEach(id => $('#'+id).addEventListener('input', updateMovPreview));
+$('#mType').addEventListener('change', updateMovPreview);
+
+$('#movTypeFilter').addEventListener('click', e => {
+  const b = e.target.closest('button[data-mov-type]');
+  if (!b) return;
+  movTypeFilter = b.dataset.movType;
+  render();
+});
+$('#movMonth').addEventListener('change', e => {
+  movMonthFilter = e.target.value || '';
+  render();
+});
+
+async function submitNewMovement() {
+  appMsg('');
+  const entry_date = $('#mDate').value || todayIso();
+  const concept = $('#mConcept').value.trim();
+  const type = $('#mType').value;
+  const amount = parseFloat($('#mAmount').value);
+  const currency = $('#mCur').value;
+  if (!isValidDate(entry_date)) return appMsg('Selecciona una fecha válida.');
+  if (!concept) { $('#mConcept').focus(); return appMsg('Escribe un concepto o anotación.'); }
+  if (!MOV_TYPES.includes(type) || !CURRENCIES.includes(currency)) return appMsg('Tipo o moneda no válidos.');
+  if (!Number.isFinite(amount) || amount < 0) { $('#mAmount').focus(); return appMsg('Escribe un monto válido.'); }
+
+  const btn = $('#movAddBtn');
+  btn.disabled = true;
+  try {
+    const res = await apiFetch('/api/movements', {
+      method: 'POST',
+      body: { entry_date, concept, type, amount, currency, note: null }
+    });
+    movementsList = [res.movement, ...movementsList];
+    movementsList.sort((a, b) => String(b.entry_date).localeCompare(String(a.entry_date)));
+    $('#mConcept').value = '';
+    $('#mAmount').value = '';
+    render();
+    $('#mConcept').focus();
+  } catch (err) {
+    appMsg(err?.message || 'No se pudo agregar el movimiento.');
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+$('#movAddBtn').addEventListener('click', submitNewMovement);
+$('#movAddRow').addEventListener('keydown', e => {
+  if (e.key === 'Enter') {
+    e.preventDefault();
+    submitNewMovement();
+  }
+});
+
+$('#movBody').addEventListener('change', async e => {
+  const tr = e.target.closest('tr[data-mov-id]');
+  if (!tr) return;
+  const id = tr.dataset.movId;
+  const existing = movementsList.find(m => m.id === id);
+  if (!existing) return;
+
+  const entry_date = tr.querySelector('[data-field="entry_date"]').value;
+  const concept = tr.querySelector('[data-field="concept"]').value.trim();
+  const type = tr.querySelector('[data-field="type"]').value;
+  const amount = parseFloat(tr.querySelector('[data-field="amount"]').value);
+  const currency = tr.querySelector('[data-field="currency"]').value;
+
+  if (!isValidDate(entry_date) || !concept || !MOV_TYPES.includes(type) || !CURRENCIES.includes(currency) || !Number.isFinite(amount) || amount < 0) {
+    appMsg('Revisa que fecha, concepto y monto sean válidos.');
+    render();
+    return;
+  }
+
+  try {
+    const res = await apiFetch(`/api/movements/${encodeURIComponent(id)}`, {
+      method: 'PUT',
+      body: { entry_date, concept, type, amount, currency, note: existing.note || null }
+    });
+    movementsList = movementsList.map(m => m.id === id ? res.movement : m)
+      .sort((a, b) => String(b.entry_date).localeCompare(String(a.entry_date)));
+    appMsg('');
+    render();
+  } catch (err) {
+    appMsg(err?.message || 'No se pudo actualizar la fila.');
+    render();
+  }
+});
+
+/* ---------- Formulario de Proyectos ---------- */
+function openProjForm(p) {
+  editingProj = p || null;
+  $('#pMsg').textContent = '';
+  $('#projDlgTitle').textContent = p ? 'Editar proyecto' : 'Nuevo proyecto';
+  $('#pName').value = p?.name || '';
+  $('#pBudget').value = p?.budget ?? '';
+  $('#pAllocated').value = p?.allocated ?? 0;
+  $('#pCur').value = p?.currency || displayCur;
+  $('#pStatus').value = (p && PROJ_STATUS[p.status]) ? p.status : 'en_progreso';
+  $('#pNote').value = p?.note || '';
+  $('#projDlg').showModal();
+}
+
+$('#addProjBtn').addEventListener('click', () => openProjForm());
+$('#pCancel').addEventListener('click', () => $('#projDlg').close());
+
+$('#projForm').addEventListener('submit', async e => {
+  e.preventDefault();
+  $('#pMsg').textContent = '';
+  const name = $('#pName').value.trim();
+  const budget = parseFloat($('#pBudget').value);
+  const allocatedRaw = $('#pAllocated').value === '' ? 0 : parseFloat($('#pAllocated').value);
+  const currency = $('#pCur').value;
+  const status = $('#pStatus').value;
+  const note = $('#pNote').value.trim() || null;
+
+  if (!name || !Number.isFinite(budget) || budget < 0 || !Number.isFinite(allocatedRaw) || allocatedRaw < 0) {
+    return $('#pMsg').textContent = 'Escribe un nombre y montos válidos.';
+  }
+  if (!CURRENCIES.includes(currency) || !PROJ_STATUSES.includes(status)) {
+    return $('#pMsg').textContent = 'Moneda o estado no válidos.';
+  }
+
+  const payload = { name, budget, allocated: allocatedRaw, currency, status, note };
+  try {
+    const res = editingProj
+      ? await apiFetch(`/api/projects/${encodeURIComponent(editingProj.id)}`, { method: 'PUT', body: payload })
+      : await apiFetch('/api/projects', { method: 'POST', body: payload });
+    const data = res.project;
+    projectsList = editingProj ? projectsList.map(p => p.id === data.id ? data : p) : [data, ...projectsList];
+    $('#projDlg').close();
+    appMsg('');
+    render();
+  } catch (err) {
+    $('#pMsg').textContent = err?.message || 'No se pudo guardar el proyecto.';
+  }
+});
+
 /* ---------- Respaldo ---------- */
 $('#expBtn').addEventListener('click', () => {
   const out = JSON.stringify({
     app:'bancofamily',
-    version:1,
-    rows: rows.map(({kind,name,amount,monthly,currency,icon,note}) => ({kind,name,amount,monthly,currency,icon,note}))
+    version:2,
+    rows: rows.map(({kind,name,amount,monthly,currency,icon,note}) => ({kind,name,amount,monthly,currency,icon,note})),
+    movements: movementsList.map(({entry_date,concept,type,amount,currency,note}) => ({entry_date,concept,type,amount,currency,note})),
+    projects: projectsList.map(({name,budget,allocated,currency,status,note}) => ({name,budget,allocated,currency,status,note}))
   }, null, 2);
   const a = document.createElement('a');
   a.href = URL.createObjectURL(new Blob([out], {type:'application/json'}));
@@ -627,7 +997,7 @@ $('#impFile').addEventListener('change', async e => {
   if (!f || f.size > 2e6) return appMsg('El archivo supera el tamaño máximo (2 MB).');
   try {
     const j = JSON.parse(await f.text());
-    const ok = (Array.isArray(j.rows) ? j.rows : []).filter(r =>
+    const okRows = (Array.isArray(j.rows) ? j.rows : []).filter(r =>
       KINDS[r.kind] && typeof r.name === 'string' && r.name.trim() && r.name.length <= 80 &&
       Number.isFinite(+r.amount) && CURRENCIES.includes(r.currency)
     ).slice(0, 500).map(r => ({
@@ -639,11 +1009,51 @@ $('#impFile').addEventListener('change', async e => {
       icon: ICONS.includes(r.icon) ? r.icon : 'wallet',
       note: typeof r.note === 'string' ? r.note.slice(0, 200) : null
     }));
-    if (!ok.length) return appMsg('El archivo no tiene registros válidos.');
-    const confirmed = await askConfirm('¿Agregar ' + ok.length + ' registros del respaldo a la nube?', 'Restaurar respaldo');
+    const okMovs = (Array.isArray(j.movements) ? j.movements : []).filter(m =>
+      typeof m.entry_date === 'string' && isValidDate(m.entry_date) &&
+      typeof m.concept === 'string' && m.concept.trim() && m.concept.length <= 120 &&
+      MOV_TYPES.includes(m.type) && Number.isFinite(+m.amount) && +m.amount >= 0 && CURRENCIES.includes(m.currency)
+    ).slice(0, 500).map(m => ({
+      entry_date: m.entry_date,
+      concept: m.concept.trim(),
+      type: m.type,
+      amount: +m.amount,
+      currency: m.currency,
+      note: typeof m.note === 'string' ? m.note.slice(0, 200) : null
+    }));
+    const okProjs = (Array.isArray(j.projects) ? j.projects : []).filter(p =>
+      typeof p.name === 'string' && p.name.trim() && p.name.length <= 80 &&
+      Number.isFinite(+p.budget) && +p.budget >= 0 &&
+      (p.allocated == null || (Number.isFinite(+p.allocated) && +p.allocated >= 0)) &&
+      CURRENCIES.includes(p.currency) && PROJ_STATUSES.includes(p.status)
+    ).slice(0, 500).map(p => ({
+      name: p.name.trim(),
+      budget: +p.budget,
+      allocated: p.allocated == null ? 0 : +p.allocated,
+      currency: p.currency,
+      status: p.status,
+      note: typeof p.note === 'string' ? p.note.slice(0, 240) : null
+    }));
+    const totalCount = okRows.length + okMovs.length + okProjs.length;
+    if (!totalCount) return appMsg('El archivo no tiene registros válidos.');
+    const confirmed = await askConfirm(
+      `¿Agregar ${okRows.length} registros, ${okMovs.length} movimientos y ${okProjs.length} proyectos del respaldo a la nube?`,
+      'Restaurar respaldo'
+    );
     if (!confirmed) return;
-    const res = await apiFetch('/api/entries/bulk', { method: 'POST', body: { rows: ok } });
-    rows = [...rows, ...(res.entries || [])];
+    if (okRows.length) {
+      const res = await apiFetch('/api/entries/bulk', { method: 'POST', body: { rows: okRows } });
+      rows = [...rows, ...(res.entries || [])];
+    }
+    if (okMovs.length) {
+      const res = await apiFetch('/api/movements/bulk', { method: 'POST', body: { rows: okMovs } });
+      movementsList = [...(res.movements || []), ...movementsList]
+        .sort((a, b) => String(b.entry_date).localeCompare(String(a.entry_date)));
+    }
+    if (okProjs.length) {
+      const res = await apiFetch('/api/projects/bulk', { method: 'POST', body: { rows: okProjs } });
+      projectsList = [...(res.projects || []), ...projectsList];
+    }
     appMsg('Respaldo restaurado en la nube.', true);
     render();
   } catch (err) {
